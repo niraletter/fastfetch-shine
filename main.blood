@@ -1,0 +1,1498 @@
+namespace fastfetch_shine
+
+@derive(Copy, Eq)
+pub struct Rgb {
+    pub r: u8
+    pub g: u8
+    pub b: u8
+}
+
+@derive(Copy, Eq)
+pub struct CellState {
+    pub rgb: Rgb
+    pub bold: bool
+}
+
+@derive(Copy)
+pub struct Cell {
+    pub row: u16
+    pub col: u16
+    pub byte_start: u32
+    pub byte_len: u8
+    pub base: CellState
+}
+
+@derive(Copy)
+pub struct Palette {
+    pub core: Rgb
+    pub lead: Rgb
+    pub mid: Rgb
+    pub trail: Rgb
+    pub accent: Rgb
+    pub default_fg: Rgb
+}
+
+pub struct Config {
+    pub preset: str
+    pub speed: f64
+    pub sweep_seconds: f64
+    pub fps: u64
+    pub delay_seconds: f64
+    pub rest_seconds: f64
+    pub slant: i64
+    pub width: f64
+    pub intensity: f64
+    pub reverse: bool
+    pub bounce: bool
+    pub logo_only: bool
+    pub trail: bool
+    pub sparkles: u64
+    pub loop_mode: bool
+    pub loops: u64
+    pub logo_file: str
+    pub fastfetch_config: str
+    pub fastfetch_bin: str
+    pub pal: Palette
+}
+
+fn rgb(r: u8, g: u8, b: u8) -> Rgb {
+    Rgb { r: r, g: g, b: b }
+}
+
+fn preset_palette(name: str) -> Palette {
+    if name == "nord" {
+        Palette {
+            core: rgb(0xEC, 0xEF, 0xF4),
+            lead: rgb(0xD8, 0xDE, 0xE9),
+            mid: rgb(0x88, 0xC0, 0xD0),
+            trail: rgb(0x81, 0xA1, 0xC1),
+            accent: rgb(0x8F, 0xBC, 0xBB),
+            default_fg: rgb(0xD8, 0xDE, 0xE9),
+        }
+    } else if name == "tokyo-night" {
+        Palette {
+            core: rgb(0xE0, 0xE7, 0xFF),
+            lead: rgb(0xC0, 0xCA, 0xF5),
+            mid: rgb(0xBB, 0x9A, 0xF7),
+            trail: rgb(0x7A, 0xA2, 0xF7),
+            accent: rgb(0x7D, 0xCF, 0xFF),
+            default_fg: rgb(0xC0, 0xCA, 0xF5),
+        }
+    } else if name == "gruvbox" {
+        Palette {
+            core: rgb(0xFB, 0xF1, 0xC7),
+            lead: rgb(0xEB, 0xDB, 0xB2),
+            mid: rgb(0xFA, 0xBD, 0x2F),
+            trail: rgb(0xFE, 0x80, 0x19),
+            accent: rgb(0x8E, 0xC0, 0x7C),
+            default_fg: rgb(0xEB, 0xDB, 0xB2),
+        }
+    } else if name == "ice" {
+        Palette {
+            core: rgb(0xFF, 0xFF, 0xFF),
+            lead: rgb(0xE0, 0xF2, 0xFE),
+            mid: rgb(0x7D, 0xD3, 0xFC),
+            trail: rgb(0xC4, 0xB5, 0xFD),
+            accent: rgb(0x5E, 0xEA, 0xD4),
+            default_fg: rgb(0xE2, 0xE8, 0xF0),
+        }
+    } else if name == "gold" {
+        Palette {
+            core: rgb(0xFF, 0xFB, 0xEB),
+            lead: rgb(0xFE, 0xF3, 0xC7),
+            mid: rgb(0xF5, 0x9E, 0x0B),
+            trail: rgb(0xFB, 0x71, 0x85),
+            accent: rgb(0xFD, 0xE6, 0x8A),
+            default_fg: rgb(0xF5, 0xF5, 0xF4),
+        }
+    } else {
+        Palette {
+            core: rgb(0xF5, 0xE0, 0xDC),
+            lead: rgb(0xCD, 0xD6, 0xF4),
+            mid: rgb(0xCB, 0xA6, 0xF7),
+            trail: rgb(0xFA, 0xB3, 0x87),
+            accent: rgb(0x94, 0xE2, 0xD5),
+            default_fg: rgb(0xCD, 0xD6, 0xF4),
+        }
+    }
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    if b >= 48 && b <= 57 {
+        .Some(b - 48)
+    } else if b >= 65 && b <= 70 {
+        .Some(b - 55)
+    } else if b >= 97 && b <= 102 {
+        .Some(b - 87)
+    } else {
+        .None
+    }
+}
+
+fn parse_hex(s: str, fallback: Rgb) -> Rgb {
+    let t = s.trim()
+    let start: u64 = if t.starts_with("#") { 1 } else { 0 }
+    if t.len() - start != 6 {
+        return fallback
+    }
+    let .Some(r1) = hex_nibble(t.byte(start)) else { return fallback }
+    let .Some(r2) = hex_nibble(t.byte(start + 1)) else { return fallback }
+    let .Some(g1) = hex_nibble(t.byte(start + 2)) else { return fallback }
+    let .Some(g2) = hex_nibble(t.byte(start + 3)) else { return fallback }
+    let .Some(b1) = hex_nibble(t.byte(start + 4)) else { return fallback }
+    let .Some(b2) = hex_nibble(t.byte(start + 5)) else { return fallback }
+    rgb(r1 * 16 + r2, g1 * 16 + g2, b1 * 16 + b2)
+}
+
+fn expand_home(path: str, home: str) -> str {
+    if path.starts_with("~/") && !home.is_empty() {
+        let out = home.clone()
+        out.push(path[1..path.len()])
+        out
+    } else if path == "~" && !home.is_empty() {
+        home.clone()
+    } else {
+        path.clone()
+    }
+}
+
+fn read_optional_file(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return .None
+        std.Malformed { .. } => return .None
+    }
+    if text.is_empty() { .None } else { .Some(text) }
+}
+
+fn clamp01(t: f64) -> f64 {
+    if t < 0.0 { 0.0 } else if t > 1.0 { 1.0 } else { t }
+}
+
+fn lerp_u8(a: u8, b: u8, t: f64) -> u8 {
+    let af = a.to_f64()
+    let bf = b.to_f64()
+    let v = std.f64.round(af + (bf - af) * t)
+    if v <= 0.0 {
+        0
+    } else if v >= 255.0 {
+        255
+    } else {
+        v.to_u8()
+    }
+}
+
+fn lerp(a: Rgb, b: Rgb, t: f64) -> Rgb {
+    let ct = clamp01(t)
+    rgb(lerp_u8(a.r, b.r, ct), lerp_u8(a.g, b.g, ct), lerp_u8(a.b, b.b, ct))
+}
+
+fn ansi16_rgb(code: u64) -> Option<Rgb> {
+    match code {
+        30 => .Some(rgb(0x45, 0x47, 0x5A))
+        31 => .Some(rgb(0xF3, 0x8B, 0xA8))
+        32 => .Some(rgb(0xA6, 0xE3, 0xA1))
+        33 => .Some(rgb(0xF9, 0xE2, 0xAF))
+        34 => .Some(rgb(0x89, 0xB4, 0xFA))
+        35 => .Some(rgb(0xCB, 0xA6, 0xF7))
+        36 => .Some(rgb(0x94, 0xE2, 0xD5))
+        37 => .Some(rgb(0xBA, 0xC2, 0xDE))
+        90 => .Some(rgb(0x58, 0x5B, 0x70))
+        91 => .Some(rgb(0xF3, 0x8B, 0xA8))
+        92 => .Some(rgb(0xA6, 0xE3, 0xA1))
+        93 => .Some(rgb(0xF9, 0xE2, 0xAF))
+        94 => .Some(rgb(0x89, 0xB4, 0xFA))
+        95 => .Some(rgb(0xCB, 0xA6, 0xF7))
+        96 => .Some(rgb(0x94, 0xE2, 0xD5))
+        97 => .Some(rgb(0xCD, 0xD6, 0xF4))
+        _ => .None
+    }
+}
+
+fn cube_level(n: u64) -> u8 {
+    match n {
+        0 => 0
+        1 => 95
+        2 => 135
+        3 => 175
+        4 => 215
+        _ => 255
+    }
+}
+
+fn ansi256_rgb(n: u64) -> Rgb {
+    if n < 8 {
+        ansi16_rgb(30 + n) ?? rgb(0xCD, 0xD6, 0xF4)
+    } else if n < 16 {
+        ansi16_rgb(90 + (n - 8)) ?? rgb(0xCD, 0xD6, 0xF4)
+    } else if n <= 231 {
+        let m = n - 16
+        rgb(cube_level(m / 36), cube_level((m % 36) / 6), cube_level(m % 6))
+    } else if n <= 255 {
+        let v = (8 + (n - 232) * 10).to_u8()
+        rgb(v, v, v)
+    } else {
+        rgb(0xCD, 0xD6, 0xF4)
+    }
+}
+
+fn parse_f64_simple(s: str) -> Option<f64> {
+    let t = s.trim()
+    let n = t.len()
+    if n == 0 {
+        return .None
+    }
+    let i: u64 = 0
+    let neg = false
+    if t.byte(0) == 45 {
+        neg = true
+        i = 1
+    } else if t.byte(0) == 43 {
+        i = 1
+    }
+    if i >= n {
+        return .None
+    }
+    let int_part: f64 = 0.0
+    let frac_part: f64 = 0.0
+    let frac_div: f64 = 1.0
+    let in_frac = false
+    let digits: u64 = 0
+    while i < n {
+        let b = t.byte(i)
+        if b >= 48 && b <= 57 {
+            let d = (b - 48).to_f64()
+            if in_frac {
+                frac_div = frac_div * 10.0
+                frac_part = frac_part + d / frac_div
+            } else {
+                int_part = int_part * 10.0 + d
+            }
+            digits += 1
+        } else if b == 46 && !in_frac {
+            in_frac = true
+        } else {
+            return .None
+        }
+        i += 1
+    }
+    if digits == 0 {
+        return .None
+    }
+    let v = int_part + frac_part
+    .Some(if neg { -v } else { v })
+}
+
+fn parse_u64_simple(s: str) -> Option<u64> {
+    let t = s.trim()
+    let n = t.len()
+    if n == 0 {
+        return .None
+    }
+    let val: u64 = 0
+    for i in 0..n {
+        let b = t.byte(i)
+        if b < 48 || b > 57 {
+            return .None
+        }
+        val = val * 10 + (b - 48).to_u64()
+    }
+    .Some(val)
+}
+
+fn parse_i64_simple(s: str) -> Option<i64> {
+    let t = s.trim()
+    if t.is_empty() {
+        return .None
+    }
+    if t.byte(0) == 45 {
+        let .Some(u) = parse_u64_simple(t[1..t.len()]) else { return .None }
+        .Some(-(u.to_i64()))
+    } else {
+        let .Some(u) = parse_u64_simple(t) else { return .None }
+        .Some(u.to_i64())
+    }
+}
+
+fn skip_ws(s: str, start: u64, end: u64) -> u64 {
+    let i = start
+    while i < end {
+        let b = s.byte(i)
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            i += 1
+        } else {
+            break
+        }
+    }
+    i
+}
+
+fn skip_json_string(s: str, start: u64, end: u64) -> u64 {
+    let i = start + 1
+    while i < end {
+        let b = s.byte(i)
+        if b == 92 {
+            i += 2
+        } else if b == 34 {
+            return i + 1
+        } else {
+            i += 1
+        }
+    }
+    end
+}
+
+fn skip_json_value(s: str, start: u64, end: u64) -> u64 {
+    let i = skip_ws(s, start, end)
+    if i >= end {
+        return end
+    }
+    let b = s.byte(i)
+    if b == 34 {
+        return skip_json_string(s, i, end)
+    }
+    if b == 123 || b == 91 {
+        let depth: u64 = 1
+        i += 1
+        while i < end && depth > 0 {
+            let c = s.byte(i)
+            if c == 34 {
+                i = skip_json_string(s, i, end)
+            } else if c == 123 || c == 91 {
+                depth += 1
+                i += 1
+            } else if c == 125 || c == 93 {
+                depth -= 1
+                i += 1
+            } else {
+                i += 1
+            }
+        }
+        return i
+    }
+    while i < end {
+        let c = s.byte(i)
+        if c == 44 || c == 125 || c == 93 || c == 32 || c == 9 || c == 10 || c == 13 {
+            break
+        }
+        i += 1
+    }
+    i
+}
+
+// Find a top-level field inside a JSON object slice; returns raw value slice.
+fn json_raw_field(obj: str, key: str) -> Option<str> {
+    let n = obj.len()
+    let i = skip_ws(obj, 0, n)
+    if i >= n || obj.byte(i) != 123 {
+        return .None
+    }
+    i += 1
+    while i < n {
+        i = skip_ws(obj, i, n)
+        if i >= n || obj.byte(i) == 125 {
+            return .None
+        }
+        if obj.byte(i) == 44 {
+            i += 1
+            continue
+        }
+        if obj.byte(i) != 34 {
+            return .None
+        }
+        let k_end = skip_json_string(obj, i, n)
+        if k_end <= i + 1 {
+            return .None
+        }
+        let k_slice = obj[(i + 1)..(k_end - 1)]
+        i = skip_ws(obj, k_end, n)
+        if i >= n || obj.byte(i) != 58 {
+            return .None
+        }
+        let v_start = skip_ws(obj, i + 1, n)
+        let v_end = skip_json_value(obj, v_start, n)
+        if k_slice == key {
+            return .Some(obj[v_start..v_end].clone())
+        }
+        i = v_end
+    }
+    .None
+}
+
+fn json_str_field(obj: str, key: str) -> Option<str> {
+    let .Some(raw) = json_raw_field(obj, key) else { return .None }
+    if raw.len() >= 2 && raw.byte(0) == 34 && raw.byte(raw.len() - 1) == 34 {
+        .Some(raw[1..(raw.len() - 1)].clone())
+    } else {
+        .None
+    }
+}
+
+fn json_f64_field(obj: str, key: str) -> Option<f64> {
+    let .Some(raw) = json_raw_field(obj, key) else { return .None }
+    parse_f64_simple(raw)
+}
+
+fn json_u64_field(obj: str, key: str) -> Option<u64> {
+    let .Some(raw) = json_raw_field(obj, key) else { return .None }
+    parse_u64_simple(raw)
+}
+
+fn json_i64_field(obj: str, key: str) -> Option<i64> {
+    let .Some(raw) = json_raw_field(obj, key) else { return .None }
+    parse_i64_simple(raw)
+}
+
+fn json_bool_field(obj: str, key: str) -> Option<bool> {
+    let .Some(raw) = json_raw_field(obj, key) else { return .None }
+    if raw == "true" { .Some(true) } else if raw == "false" { .Some(false) } else { .None }
+}
+
+fn load_noctalia_palette(home: str) -> Palette needs { std.sys.Fs } {
+    let pal = preset_palette("mocha")
+    let ff_path = expand_home("~/.config/fastfetch/themes/noctalia.jsonc", home)
+    if read_optional_file(ff_path) is .Some(ff_text) {
+        if json_raw_field(ff_text, "logo") is .Some(logo_c) {
+            if json_raw_field(logo_c, "color") is .Some(cc) {
+                if json_str_field(cc, "1") is .Some(v) { pal.mid = parse_hex(v, pal.mid) }
+                if json_str_field(cc, "2") is .Some(v) { pal.trail = parse_hex(v, pal.trail) }
+            }
+        }
+        if json_raw_field(ff_text, "display") is .Some(disp_c) {
+            if json_raw_field(disp_c, "percent") is .Some(pc) {
+                if json_raw_field(pc, "color") is .Some(pcc) {
+                    if json_str_field(pcc, "green") is .Some(v) { pal.accent = parse_hex(v, pal.accent) }
+                }
+            }
+        }
+    }
+
+    let foot_path = expand_home("~/.config/foot/themes/noctalia", home)
+    if read_optional_file(foot_path) is .Some(foot_text) {
+        let lines = foot_text.lines()
+        for i in 0..lines.len() {
+            let line = lines[i].trim()
+            if line.starts_with("foreground=") {
+                let val = line[11..line.len()]
+                let fg = parse_hex(val, pal.lead)
+                pal.lead = fg
+                pal.default_fg = fg
+            } else if line.starts_with("cursor=") {
+                let val = line[7..line.len()].clone()
+                let parts = val.split(" ")
+                if !parts.is_empty() {
+                    pal.core = parse_hex(parts[parts.len() - 1], pal.core)
+                }
+            }
+        }
+    }
+    pal
+}
+
+fn resolve_palette(preset: str, home: str, overrides_text: str) -> Palette needs { std.sys.Fs } {
+    let pal = if preset == "noctalia" {
+        load_noctalia_palette(home)
+    } else {
+        preset_palette(preset)
+    }
+    if !overrides_text.is_empty() {
+        if json_raw_field(overrides_text, "colors") is .Some(cc) {
+            if json_str_field(cc, "core") is .Some(v) { pal.core = parse_hex(v, pal.core) }
+            if json_str_field(cc, "lead") is .Some(v) { pal.lead = parse_hex(v, pal.lead) }
+            if json_str_field(cc, "mid") is .Some(v) { pal.mid = parse_hex(v, pal.mid) }
+            if json_str_field(cc, "trail") is .Some(v) { pal.trail = parse_hex(v, pal.trail) }
+            if json_str_field(cc, "accent") is .Some(v) { pal.accent = parse_hex(v, pal.accent) }
+            if json_str_field(cc, "default_fg") is .Some(v) { pal.default_fg = parse_hex(v, pal.default_fg) }
+        }
+    }
+    pal
+}
+
+fn default_config(home: str) -> Config needs { std.sys.Fs } {
+    Config {
+        preset: "noctalia",
+        speed: 1.0,
+        sweep_seconds: 3.5,
+        fps: 33,
+        delay_seconds: -1.0,
+        rest_seconds: 3.2,
+        slant: 2,
+        width: 1.0,
+        intensity: 1.0,
+        reverse: false,
+        bounce: false,
+        logo_only: false,
+        trail: true,
+        sparkles: 65,
+        loop_mode: false,
+        loops: 0,
+        logo_file: "",
+        fastfetch_config: "",
+        fastfetch_bin: "",
+        pal: load_noctalia_palette(home),
+    }
+}
+
+fn load_config(path: str, home: str) -> (Config, str) needs { std.sys.Fs } {
+    let cfg = default_config(home)
+    let .Some(text) = read_optional_file(path) else {
+        return (cfg, "")
+    }
+    if json_str_field(text, "preset") is .Some(v) { cfg.preset = v }
+    if json_f64_field(text, "speed") is .Some(v) { cfg.speed = v }
+    if json_f64_field(text, "sweep_seconds") is .Some(v) { cfg.sweep_seconds = v }
+    if json_u64_field(text, "fps") is .Some(v) { cfg.fps = v }
+    if json_f64_field(text, "delay_seconds") is .Some(v) { cfg.delay_seconds = v }
+    if json_f64_field(text, "rest_seconds") is .Some(v) { cfg.rest_seconds = v }
+    if json_i64_field(text, "slant") is .Some(v) { cfg.slant = v }
+    if json_f64_field(text, "width") is .Some(v) { cfg.width = v }
+    if json_f64_field(text, "intensity") is .Some(v) { cfg.intensity = v }
+    if json_bool_field(text, "reverse") is .Some(v) { cfg.reverse = v }
+    if json_bool_field(text, "bounce") is .Some(v) { cfg.bounce = v }
+    if json_bool_field(text, "logo_only") is .Some(v) { cfg.logo_only = v }
+    if json_bool_field(text, "trail") is .Some(v) { cfg.trail = v }
+    if json_u64_field(text, "sparkles") is .Some(v) { cfg.sparkles = v }
+    if json_bool_field(text, "loop") is .Some(v) { cfg.loop_mode = v }
+    if json_u64_field(text, "loops") is .Some(v) { cfg.loops = v }
+    if json_str_field(text, "logo_file") is .Some(v) { cfg.logo_file = v }
+    if json_str_field(text, "fastfetch_config") is .Some(v) { cfg.fastfetch_config = v }
+    if json_str_field(text, "fastfetch_bin") is .Some(v) { cfg.fastfetch_bin = v }
+    (cfg, text)
+}
+
+fn next_csi_num(s: str, mut pos: u64, end: u64) -> u64 {
+    let val: u64 = 0
+    while pos < end {
+        let b = s.byte(pos)
+        pos += 1
+        if b == 59 {
+            break
+        }
+        if b >= 48 && b <= 57 {
+            val = val * 10 + (b - 48).to_u64()
+        }
+    }
+    val
+}
+
+fn parse_cells(output: str, default_fg: Rgb) -> (Vec<Cell>, u64, u64, u64) {
+    let cells: Vec<Cell> = Vec.with_capacity(1024)
+    let max_col: u64 = 0
+    let logo_end_col: u64 = 0
+    let n = output.len()
+    let i: u64 = 0
+    let row: u64 = 0
+    let col: u64 = 1
+    let fg = default_fg
+    let bold = false
+
+    while i < n {
+        let b = output.byte(i)
+        if b == 10 {
+            row += 1
+            col = 1
+            fg = default_fg
+            bold = false
+            i += 1
+            continue
+        }
+        if b == 13 {
+            i += 1
+            continue
+        }
+        if b == 27 && i + 1 < n && output.byte(i + 1) == 91 {
+            let p_start = i + 2
+            let j = p_start
+            while j < n {
+                let cb = output.byte(j)
+                if (cb >= 65 && cb <= 90) || (cb >= 97 && cb <= 122) {
+                    break
+                }
+                j += 1
+            }
+            if j < n {
+                let cmd = output.byte(j)
+                if cmd == 71 {
+                    // 'G': cursor horizontal absolute
+                    let pos = p_start
+                    let target = if p_start == j { 1 } else { next_csi_num(output, mut pos, j) }
+                    col = if target == 0 { 1 } else { target }
+                    if col >= 10 && (logo_end_col == 0 || col < logo_end_col) {
+                        logo_end_col = col
+                    }
+                } else if cmd == 109 {
+                    // 'm': SGR (zero-allocation byte scan)
+                    if p_start == j {
+                        fg = default_fg
+                        bold = false
+                    } else {
+                        let pos = p_start
+                        while pos < j {
+                            let code = next_csi_num(output, mut pos, j)
+                            if code == 0 {
+                                fg = default_fg
+                                bold = false
+                            } else if code == 1 {
+                                bold = true
+                            } else if code == 22 {
+                                bold = false
+                            } else if code == 39 {
+                                fg = default_fg
+                            } else if code == 38 && pos < j {
+                                let mode = next_csi_num(output, mut pos, j)
+                                if mode == 5 && pos < j {
+                                    fg = ansi256_rgb(next_csi_num(output, mut pos, j))
+                                } else if mode == 2 && pos < j {
+                                    let rr = next_csi_num(output, mut pos, j)
+                                    let gg = next_csi_num(output, mut pos, j)
+                                    let bb = next_csi_num(output, mut pos, j)
+                                    fg = rgb(
+                                        if rr > 255 { 255 } else { rr.to_u8() },
+                                        if gg > 255 { 255 } else { gg.to_u8() },
+                                        if bb > 255 { 255 } else { bb.to_u8() },
+                                    )
+                                }
+                            } else if ansi16_rgb(code) is .Some(c16) {
+                                fg = c16
+                            }
+                        }
+                    }
+                }
+                i = j + 1
+                continue
+            }
+        }
+
+        let dec = std.text.decode_char(output, i)
+        if b != 32 && row <= 65535 && col <= 65535 && dec.len <= 255 {
+            cells.push(Cell {
+                row: row.to_u16(),
+                col: col.to_u16(),
+                byte_start: i.to_u32(),
+                byte_len: dec.len.to_u8(),
+                base: CellState { rgb: fg, bold: bold },
+            })
+            if col > max_col {
+                max_col = col
+            }
+        }
+        col += 1
+        i += dec.len
+    }
+
+    (cells, row, max_col, logo_end_col)
+}
+
+fn foil_state(
+    base: CellState,
+    dist_main: f64,
+    dist_trail: f64,
+    is_sparkle: bool,
+    pal: Palette,
+    width: f64,
+    intensity: f64,
+    use_trail: bool,
+) -> CellState {
+    let w = if width < 0.2 { 0.2 } else { width }
+    let gain = if intensity < 0.1 { 0.1 } else if intensity > 2.0 { 2.0 } else { intensity }
+    let dm = dist_main / (3.4 * w)
+    let dh = dist_main / (7.8 * w)
+    let dt = dist_trail / (1.9 * w)
+    let main_glow = std.f64.min(1.0, std.f64.exp(-(dm * dm)) * gain)
+    let halo = std.f64.min(1.0, std.f64.exp(-(dh * dh)) * 0.48 * gain)
+    let trail_glow = if use_trail { std.f64.min(1.0, std.f64.exp(-(dt * dt)) * 0.90 * gain) } else { 0.0 }
+
+    if is_sparkle && (main_glow > 0.14 || trail_glow > 0.14) {
+        return CellState { rgb: lerp(base.rgb, pal.core, std.f64.min(1.0, gain)), bold: gain >= 0.6 }
+    }
+
+    let total = main_glow + halo + trail_glow
+    if total < 0.045 {
+        return base
+    }
+
+    let edge = 1.8 * w
+    let band_tint = if dist_main < -edge {
+        lerp(pal.lead, pal.accent, std.f64.max(0.0, main_glow * 0.30))
+    } else if dist_main <= edge {
+        lerp(pal.mid, pal.core, std.f64.min(1.0, main_glow * 0.96))
+    } else {
+        lerp(pal.trail, pal.core, std.f64.max(0.0, main_glow * 0.48))
+    }
+
+    if main_glow > 0.68 || trail_glow > 0.68 {
+        let peak = std.f64.max(main_glow, trail_glow)
+        return CellState { rgb: lerp(band_tint, pal.core, std.f64.min(1.0, peak * 0.92)), bold: true }
+    }
+
+    if main_glow >= trail_glow && main_glow > 0.12 {
+        let b = base.bold || main_glow > 0.50
+        return CellState { rgb: lerp(base.rgb, band_tint, std.f64.min(1.0, main_glow * 0.94 + halo * 0.40)), bold: b }
+    }
+
+    if trail_glow > 0.16 {
+        let trail_tint = lerp(pal.trail, pal.core, trail_glow * 0.45)
+        return CellState { rgb: lerp(base.rgb, trail_tint, std.f64.min(1.0, trail_glow * 0.88)), bold: base.bold }
+    }
+
+    CellState { rgb: lerp(base.rgb, pal.mid, std.f64.min(1.0, halo * 0.75)), bold: base.bold }
+}
+
+fn emit_diff(
+    mut buf: std.bytes.Bytes,
+    output: str,
+    cells: [Cell],
+    prev: [CellState],
+    next: [CellState],
+    total_rows: u64,
+) {
+    buf.clear()
+    buf.push_str("\x1b[?2026h")
+    let cur_up: i64 = 0
+    let cur_col: u64 = 0
+    let has_sgr = false
+    let cur_sgr = CellState { rgb: rgb(0, 0, 0), bold: false }
+
+    for idx in 0..cells.len() {
+        let ns = next[idx]
+        if ns == prev[idx] {
+            continue
+        }
+        let cell = cells[idx]
+        let cell_col = cell.col.to_u64()
+        let target_up = total_rows.to_i64() - cell.row.to_i64()
+        if target_up != cur_up {
+            let delta = target_up - cur_up
+            buf.push_str("\x1b[")
+            if delta > 0 {
+                buf.push_u64(delta.to_u64())
+                buf.push_byte(65)
+            } else {
+                buf.push_u64((-delta).to_u64())
+                buf.push_byte(66)
+            }
+            cur_up = target_up
+            cur_col = 0
+        }
+        if cell_col != cur_col {
+            buf.push_str("\x1b[")
+            buf.push_u64(cell_col)
+            buf.push_byte(71)
+        }
+        if !has_sgr || ns != cur_sgr {
+            buf.push_str(if ns.bold { "\x1b[1;38;2;" } else { "\x1b[22;38;2;" })
+            buf.push_u64(ns.rgb.r.to_u64())
+            buf.push_byte(59)
+            buf.push_u64(ns.rgb.g.to_u64())
+            buf.push_byte(59)
+            buf.push_u64(ns.rgb.b.to_u64())
+            buf.push_byte(109)
+            cur_sgr = ns
+            has_sgr = true
+        }
+        let s_start = cell.byte_start.to_u64()
+        let s_end = s_start + cell.byte_len.to_u64()
+        buf.push_str(output[s_start..s_end])
+        cur_col = cell_col + 1
+    }
+
+    if cur_up != 0 {
+        buf.push_str("\x1b[")
+        buf.push_u64(cur_up.to_u64())
+        buf.push_byte(66)
+    }
+    buf.push_str("\x1b[0m\r\x1b[?2026l")
+}
+
+fn xorshift64(mut s: u64) -> u64 {
+    let x = if s == 0 { 0x9E3779B97F4A7C15 } else { s }
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    s = x
+    x
+}
+
+fn wait_key_ms(mut poller: std.sys.Poller, mut events: Vec<std.sys.PollEvent>, timeout_ms: u64) -> bool needs { std.sys.Poll } {
+    events.clear()
+    let ns = timeout_ms * 1000000
+    let count = std.sys.Poll.wait(mut poller, mut events, .Some(ns)) catch {
+        std.sys.IoError { .. } => return false
+    }
+    count > 0
+}
+
+fn write_out_best_effort(bytes: [u8]) -> bool needs { std.sys.Stdio } {
+    let _ = std.sys.Stdio.write_out(bytes) catch {
+        std.sys.IoError { .. } => return false
+    }
+    true
+}
+
+fn find_fastfetch(configured: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    if !configured.is_empty() {
+        return configured.clone()
+    }
+    if std.sys.Env.var_non_empty("FASTFETCH_BIN") is .Some(env_bin) {
+        return env_bin
+    }
+    if (std.sys.Fs.exists("/usr/bin/fastfetch") catch { std.sys.IoError { .. } => false }) {
+        return "/usr/bin/fastfetch"
+    }
+    if (std.sys.Fs.exists("/usr/local/bin/fastfetch") catch { std.sys.IoError { .. } => false }) {
+        return "/usr/local/bin/fastfetch"
+    }
+    "fastfetch"
+}
+
+fn path_basename(p: str) -> str {
+    let n = p.len()
+    let i = n
+    while i > 0 {
+        if p.byte(i - 1) == 47 {
+            return p[i..n].clone()
+        }
+        i -= 1
+    }
+    p.clone()
+}
+
+fn extract_version(s: str) -> str {
+    let n = s.len()
+    let i: u64 = 0
+    while i < n {
+        let b = s.byte(i)
+        if b >= 48 && b <= 57 {
+            let j = i
+            let saw_dot = false
+            while j < n {
+                let c = s.byte(j)
+                if c >= 48 && c <= 57 {
+                    j += 1
+                } else if c == 46 && j + 1 < n && s.byte(j + 1) >= 48 && s.byte(j + 1) <= 57 {
+                    saw_dot = true
+                    j += 1
+                } else {
+                    break
+                }
+            }
+            if saw_dot {
+                return s[i..j].clone()
+            }
+            i = j
+        } else {
+            i += 1
+        }
+    }
+    ""
+}
+
+fn detect_real_shell() -> str needs { std.sys.Env, std.sys.Process } {
+    let .Some(sh_path) = std.sys.Env.var_non_empty("SHELL") else { return "" }
+    let name = path_basename(sh_path)
+    if name.is_empty() || name == "fastfetch-shine" {
+        return ""
+    }
+    let cmd = std.sys.command(sh_path)
+    std.sys.arg(mut cmd, "--version")
+    let res = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { .. } => return name
+    }
+    let ver = extract_version(res.stdout)
+    if ver.is_empty() {
+        name
+    } else {
+        "$name $ver"
+    }
+}
+
+fn fix_shell_row(move output: str, real_shell: str) -> str {
+    if real_shell.is_empty() {
+        return output
+    }
+    let pos = output.find("Shell") catch { NotFound { .. } => return output }
+    let rest = output[pos..output.len()]
+    let nl_rel = rest.find("\n") catch { NotFound { .. } => rest.len() }
+    let line_end = pos + nl_rel
+    let line = output[pos..line_end]
+    let needle_rel = line.find("fastfetch-shine") catch { NotFound { .. } => return output }
+    let start = pos + needle_rel
+    let stop = start + 15
+    let fixed = output[0..start].clone()
+    fixed.push(real_shell)
+    fixed.push(output[stop..output.len()])
+    fixed
+}
+
+fn push_swatch(mut buf: std.bytes.Bytes, c: Rgb) {
+    buf.push_str("\x1b[38;2;")
+    buf.push_u64(c.r.to_u64())
+    buf.push_byte(59)
+    buf.push_u64(c.g.to_u64())
+    buf.push_byte(59)
+    buf.push_u64(c.b.to_u64())
+    buf.push_str("m██\x1b[0m ")
+}
+
+fn push_hex(mut buf: std.bytes.Bytes, c: Rgb) {
+    let hex = "0123456789abcdef"
+    buf.push_byte(35)
+    buf.push_byte(hex.byte((c.r / 16).to_u64()))
+    buf.push_byte(hex.byte((c.r % 16).to_u64()))
+    buf.push_byte(hex.byte((c.g / 16).to_u64()))
+    buf.push_byte(hex.byte((c.g % 16).to_u64()))
+    buf.push_byte(hex.byte((c.b / 16).to_u64()))
+    buf.push_byte(hex.byte((c.b % 16).to_u64()))
+}
+
+fn format_presets_table(home: str, tty: bool) -> std.bytes.Bytes needs { std.sys.Fs } {
+    let buf = std.bytes.Bytes.with_capacity(1024)
+    let names = ["noctalia", "mocha", "nord", "tokyo-night", "gruvbox", "ice", "gold"]
+    for i in 0..names.len() {
+        let name = names[i]
+        let pal = if name == "noctalia" { load_noctalia_palette(home) } else { preset_palette(name) }
+        buf.push_str(name)
+        let pad = if name.len() < 13 { 13 - name.len() } else { 1 }
+        for _ in 0..pad {
+            buf.push_byte(32)
+        }
+        if tty {
+            push_swatch(mut buf, pal.core)
+            push_swatch(mut buf, pal.mid)
+            push_swatch(mut buf, pal.trail)
+            push_swatch(mut buf, pal.accent)
+            buf.push_byte(32)
+        }
+        push_hex(mut buf, pal.core)
+        buf.push_byte(32)
+        push_hex(mut buf, pal.mid)
+        buf.push_byte(32)
+        push_hex(mut buf, pal.trail)
+        buf.push_byte(32)
+        push_hex(mut buf, pal.accent)
+        buf.push_byte(10)
+    }
+    buf
+}
+
+fn help_text() -> str {
+    "fastfetch-shine: full-card foil shine animation for fastfetch\n\nUsage:\n  fastfetch-shine [shine options] [fastfetch options]\n\nMotion & timing:\n  --loop                    Loop continuously until any key or Ctrl-C\n  --loops INT               Run N sweeps and exit (e.g. --loops 3)\n  --once                    Run a single shine sweep and exit\n  --speed FLOAT             Speed multiplier (default: 1.0)\n  --sweep FLOAT             Base sweep duration in seconds (default: 3.5)\n  --fps INT                 Frame rate in frames/sec (default: 33)\n  --delay FLOAT             Initial wait before first sweep in seconds\n  --rest FLOAT              Wait between sweeps in seconds (default: 3.2)\n\nBeam & colors:\n  --preset NAME             noctalia, mocha, nord, tokyo-night, gruvbox, ice, gold\n  --list-presets            Print built-in presets with color swatches and exit\n  --color HEX               Single custom shine color (e.g. #7dd3fc)\n  --core HEX                Bright beam center color\n  --lead HEX                Leading edge tint color\n  --mid HEX                 Main beam color\n  --trail HEX               Trailing glint color\n  --accent HEX              Secondary highlight tint\n  --slant INT               Beam angle in cols/row (default: 2)\n  --width FLOAT             Beam width multiplier (default: 1.0)\n  --intensity FLOAT         Glow strength multiplier (default: 1.0; e.g. 0.5 subtle, 1.4 bright)\n  --reverse                 Sweep right-to-left\n  --bounce                  Alternate left-to-right and right-to-left on each pass\n  --logo-only               Shine only the ASCII logo column, keep info matte\n  --sparkles INT            Sparkle glints per sweep (default: 65)\n  --no-sparkles             Disable sparkles\n  --no-trail                Disable trailing secondary glint\n\nConfig:\n  --shine-config PATH       Config file (default: ~/.config/fastfetch-shine/config.json)\n  --init-config             Write a starter config.json and exit\n  --shine-help              Show this help and exit\n\nAny other flags (e.g. --logo file.txt, -c config.jsonc) are forwarded to fastfetch.\n"
+}
+
+fn starter_config_json() -> str {
+    "{\n  \"preset\": \"noctalia\",\n  \"speed\": 1.0,\n  \"sweep_seconds\": 3.5,\n  \"fps\": 33,\n  \"delay_seconds\": 0.25,\n  \"rest_seconds\": 3.2,\n  \"slant\": 2,\n  \"width\": 1.0,\n  \"intensity\": 1.0,\n  \"reverse\": false,\n  \"bounce\": false,\n  \"logo_only\": false,\n  \"trail\": true,\n  \"sparkles\": 65,\n  \"loop\": false,\n  \"loops\": 0,\n  \"logo_file\": \"\",\n  \"fastfetch_config\": \"\",\n  \"colors\": {}\n}\n"
+}
+
+fn has_flag(args: [str], a: str, b: str) -> bool {
+    for i in 0..args.len() {
+        if args[i] == a || args[i] == b {
+            return true
+        }
+    }
+    false
+}
+
+fn is_skip_flag(args: [str]) -> bool {
+    for i in 0..args.len() {
+        let a = args[i]
+        if a == "-h" || a == "--help" || a == "-v" || a == "--version" || a == "--list-modules" || a == "--list-logos" || a == "--print-config-system" {
+            return true
+        }
+    }
+    false
+}
+
+fn run_sweep(
+    output: str,
+    cells: [Cell],
+    base_states: [CellState],
+    mut prev_states: Vec<CellState>,
+    mut next_states: Vec<CellState>,
+    mut sparkles: Vec<bool>,
+    mut out_buf: std.bytes.Bytes,
+    total_rows: u64,
+    sweep_max_col: u64,
+    cfg: Config,
+    dir_reverse: bool,
+    steps: u64,
+    frame_ns: u64,
+    mut rng_state: u64,
+    check_key: bool,
+    mut poller: std.sys.Poller,
+    mut events: Vec<std.sys.PollEvent>,
+) -> bool needs { std.sys.Stdio, std.sys.Clock, std.sys.Poll } {
+    let n = cells.len()
+    for i in 0..n {
+        sparkles[i] = false
+        prev_states[i] = base_states[i]
+    }
+    if n > 0 && cfg.sparkles > 0 {
+        let count = if cfg.sparkles < n { cfg.sparkles } else { n }
+        for _ in 0..count {
+            let pick = xorshift64(mut rng_state) % n
+            sparkles[pick] = true
+        }
+    }
+
+    let start_c: f64 = -12.0 * cfg.width
+    let slant_f = cfg.slant.to_f64()
+    let end_c = sweep_max_col.to_f64() + total_rows.to_f64() * std.f64.abs(slant_f) + 18.0 * cfg.width
+    let steps_f = steps.to_f64()
+    let frame_ms = if frame_ns / 1000000 == 0 { 1 } else { frame_ns / 1000000 }
+    let trail_off = (if dir_reverse { 11.0 } else { -11.0 }) * cfg.width
+    let bound_hi = 22.0 * cfg.width
+    let bound_lo = -12.0 * cfg.width
+
+    let interrupted = for s in 0..=steps {
+        let t = s.to_f64() / steps_f
+        let eased = t * t * (3.0 - 2.0 * t)
+        let centre = if dir_reverse {
+            end_c - (end_c - start_c) * eased
+        } else {
+            start_c + (end_c - start_c) * eased
+        }
+
+        for idx in 0..n {
+            let cell = cells[idx]
+            let at_main = centre - cell.row.to_f64() * slant_f
+            let at_trail = at_main + trail_off
+            let col_f = (cell.col.to_u64() - 1).to_f64()
+            let dist_main = col_f - at_main
+            let dist_trail = col_f - at_trail
+            if dist_main > bound_hi && dist_trail > bound_hi {
+                next_states[idx] = base_states[idx]
+            } else if dist_main < bound_lo && dist_trail < bound_lo {
+                next_states[idx] = base_states[idx]
+            } else {
+                next_states[idx] = foil_state(
+                    base_states[idx], dist_main, dist_trail,
+                    sparkles[idx], cfg.pal, cfg.width, cfg.intensity, cfg.trail,
+                )
+            }
+        }
+
+        emit_diff(mut out_buf, output, cells, prev_states, next_states, total_rows)
+        let _ = write_out_best_effort(out_buf.view_of())
+
+        for idx in 0..n {
+            prev_states[idx] = next_states[idx]
+        }
+
+        if check_key {
+            if wait_key_ms(mut poller, mut events, frame_ms) {
+                break true
+            }
+        } else {
+            std.sys.Clock.sleep(std.time.nanos(frame_ns))
+        }
+    } else {
+        false
+    }
+
+    emit_diff(mut out_buf, output, cells, prev_states, base_states, total_rows)
+    let _ = write_out_best_effort(out_buf.view_of())
+    interrupted
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.SystemFs,
+        std.sys.Clock.Live,
+        std.sys.SystemProcess,
+        std.sys.Poll.Live,
+        std.sys.SystemEnv,
+        std.sys.SystemStdio,
+        std.sys.Tty.Live,
+    } {
+        let args = std.os.args()
+        let home = std.sys.Env.var_non_empty("HOME") ?? ""
+        let config_path = expand_home("~/.config/fastfetch-shine/config.json", home)
+        let do_help = false
+        let do_init = false
+        let do_list_presets = false
+
+        let i: u64 = 0
+        while i < args.len() {
+            let a = args[i]
+            if a == "--shine-help" {
+                do_help = true
+            } else if a == "--init-config" {
+                do_init = true
+            } else if a == "--list-presets" {
+                do_list_presets = true
+            } else if a == "--shine-config" && i + 1 < args.len() {
+                config_path = expand_home(args[i + 1], home)
+                i += 1
+            }
+            i += 1
+        }
+
+        if do_help {
+            let _ = write_out_best_effort(help_text())
+            return 0
+        }
+
+        if do_list_presets {
+            let tbl = format_presets_table(home, std.sys.Stdio.is_tty(1))
+            let _ = write_out_best_effort(tbl.view_of())
+            return 0
+        }
+
+        if do_init {
+            let exists = std.sys.Fs.exists(config_path) catch { std.sys.IoError { .. } => false }
+            if exists {
+                let _ = write_out_best_effort("Config already exists: $config_path\n")
+                return 0
+            }
+            let parent_opt = try std.path.parent(config_path)
+            if parent_opt is .Ok(parent) {
+                let _ = try std.sys.Fs.make_dir_all(parent)
+            }
+            std.sys.write_text(config_path, starter_config_json()) catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("fastfetch-shine: failed to write config")
+                    return 1
+                }
+            }
+            let _ = write_out_best_effort("Created config: $config_path\n")
+            return 0
+        }
+
+        let (cfg, cfg_text) = load_config(config_path, home)
+        let ff_args: Vec<str> = []
+        let cli_color = ""
+        let cli_core = ""
+        let cli_lead = ""
+        let cli_mid = ""
+        let cli_trail = ""
+        let cli_accent = ""
+
+        let j: u64 = 0
+        while j < args.len() {
+            let a = args[j]
+            if a == "--loop" {
+                cfg.loop_mode = true
+                cfg.loops = 0
+            } else if a == "--once" {
+                cfg.loop_mode = false
+                cfg.loops = 1
+            } else if a == "--loops" && j + 1 < args.len() {
+                if parse_u64_simple(args[j + 1]) is .Some(v) {
+                    cfg.loops = v
+                    cfg.loop_mode = v == 0
+                }
+                j += 1
+            } else if a == "--shine-config" && j + 1 < args.len() {
+                j += 1
+            } else if a == "--speed" && j + 1 < args.len() {
+                if parse_f64_simple(args[j + 1]) is .Some(v) { cfg.speed = v }
+                j += 1
+            } else if a == "--sweep" && j + 1 < args.len() {
+                if parse_f64_simple(args[j + 1]) is .Some(v) { cfg.sweep_seconds = v }
+                j += 1
+            } else if a == "--delay" && j + 1 < args.len() {
+                if parse_f64_simple(args[j + 1]) is .Some(v) { cfg.delay_seconds = v }
+                j += 1
+            } else if a == "--rest" && j + 1 < args.len() {
+                if parse_f64_simple(args[j + 1]) is .Some(v) { cfg.rest_seconds = v }
+                j += 1
+            } else if a == "--fps" && j + 1 < args.len() {
+                if parse_u64_simple(args[j + 1]) is .Some(v) {
+                    if v > 0 { cfg.fps = v }
+                }
+                j += 1
+            } else if a == "--slant" && j + 1 < args.len() {
+                if parse_i64_simple(args[j + 1]) is .Some(v) { cfg.slant = v }
+                j += 1
+            } else if a == "--width" && j + 1 < args.len() {
+                if parse_f64_simple(args[j + 1]) is .Some(v) { cfg.width = v }
+                j += 1
+            } else if a == "--intensity" && j + 1 < args.len() {
+                if parse_f64_simple(args[j + 1]) is .Some(v) { cfg.intensity = v }
+                j += 1
+            } else if a == "--reverse" {
+                cfg.reverse = true
+            } else if a == "--bounce" {
+                cfg.bounce = true
+            } else if a == "--logo-only" {
+                cfg.logo_only = true
+            } else if a == "--no-trail" {
+                cfg.trail = false
+            } else if a == "--no-sparkles" {
+                cfg.sparkles = 0
+            } else if a == "--sparkles" && j + 1 < args.len() {
+                if parse_u64_simple(args[j + 1]) is .Some(v) { cfg.sparkles = v }
+                j += 1
+            } else if a == "--preset" && j + 1 < args.len() {
+                cfg.preset = args[j + 1].clone()
+                j += 1
+            } else if a == "--color" && j + 1 < args.len() {
+                cli_color = args[j + 1].clone()
+                j += 1
+            } else if a == "--core" && j + 1 < args.len() {
+                cli_core = args[j + 1].clone()
+                j += 1
+            } else if a == "--lead" && j + 1 < args.len() {
+                cli_lead = args[j + 1].clone()
+                j += 1
+            } else if a == "--mid" && j + 1 < args.len() {
+                cli_mid = args[j + 1].clone()
+                j += 1
+            } else if a == "--trail" && j + 1 < args.len() {
+                cli_trail = args[j + 1].clone()
+                j += 1
+            } else if a == "--accent" && j + 1 < args.len() {
+                cli_accent = args[j + 1].clone()
+                j += 1
+            } else {
+                ff_args.push(a.clone())
+            }
+            j += 1
+        }
+
+        cfg.pal = resolve_palette(cfg.preset, home, cfg_text)
+        if !cli_color.is_empty() {
+            let c = parse_hex(cli_color, cfg.pal.mid)
+            cfg.pal.mid = c
+            cfg.pal.trail = c
+            cfg.pal.accent = c
+            cfg.pal.core = lerp(c, rgb(255, 255, 255), 0.72)
+        }
+        if !cli_core.is_empty() { cfg.pal.core = parse_hex(cli_core, cfg.pal.core) }
+        if !cli_lead.is_empty() { cfg.pal.lead = parse_hex(cli_lead, cfg.pal.lead) }
+        if !cli_mid.is_empty() { cfg.pal.mid = parse_hex(cli_mid, cfg.pal.mid) }
+        if !cli_trail.is_empty() { cfg.pal.trail = parse_hex(cli_trail, cfg.pal.trail) }
+        if !cli_accent.is_empty() { cfg.pal.accent = parse_hex(cli_accent, cfg.pal.accent) }
+
+        if cfg.width < 0.2 { cfg.width = 0.2 }
+        if cfg.intensity < 0.1 { cfg.intensity = 0.1 }
+        if cfg.intensity > 2.0 { cfg.intensity = 2.0 }
+        let fps: u64 = if cfg.fps < 1 { 1 } else { cfg.fps }
+        let speed: f64 = if cfg.speed < 0.05 { 0.05 } else { cfg.speed }
+        let sweep_s: f64 = if cfg.sweep_seconds < 0.2 { 0.2 } else { cfg.sweep_seconds }
+        let rest_ms: u64 = if cfg.rest_seconds <= 0.0 { 0 } else { std.f64.round(cfg.rest_seconds * 1000.0).to_u64() }
+        let multi_loop = cfg.loop_mode || cfg.loops > 1
+        let delay_ms: u64 = if cfg.delay_seconds < 0.0 {
+            if multi_loop { 250 } else { 0 }
+        } else {
+            std.f64.round(cfg.delay_seconds * 1000.0).to_u64()
+        }
+        let frame_ns: u64 = 1000000000 / fps
+        let raw_steps = std.f64.round((sweep_s / speed) * fps.to_f64()).to_u64()
+        let steps: u64 = if raw_steps < 12 { 12 } else { raw_steps }
+
+        let ff_bin = find_fastfetch(cfg.fastfetch_bin)
+        let cmd = std.sys.command(ff_bin)
+        let is_tty = std.sys.Stdio.is_tty(1)
+        let skip = is_skip_flag(ff_args)
+
+        if is_tty && !skip {
+            std.sys.arg(mut cmd, "--pipe")
+            std.sys.arg(mut cmd, "false")
+        }
+        if !cfg.fastfetch_config.is_empty() && !has_flag(ff_args, "-c", "--config") {
+            std.sys.arg(mut cmd, "--config")
+            std.sys.arg(mut cmd, expand_home(cfg.fastfetch_config, home))
+        }
+        if !cfg.logo_file.is_empty() && !has_flag(ff_args, "-l", "--logo") {
+            std.sys.arg(mut cmd, "--logo")
+            std.sys.arg(mut cmd, expand_home(cfg.logo_file, home))
+        }
+        for k in 0..ff_args.len() {
+            std.sys.arg(mut cmd, ff_args[k])
+        }
+
+        let res = std.sys.Process.run_status(cmd) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("fastfetch-shine: failed to run fastfetch")
+                return 1
+            }
+        }
+        let raw_output = res.stdout
+        if !is_tty || skip || raw_output.is_empty() {
+            let _ = write_out_best_effort(raw_output)
+            return match res.status {
+                .Code { code } => code
+                _ => 1
+            }
+        }
+        let real_shell = detect_real_shell()
+        let output = fix_shell_row(move raw_output, real_shell)
+
+        let out_fd = std.os.from_raw(1)
+        let ws = std.sys.Tty.winsize(out_fd) catch {
+            std.sys.IoError { .. } => std.sys.Winsize { rows: 30, cols: 100, x_pixels: 0, y_pixels: 0 }
+        }
+        let _ = std.os.into_raw(move out_fd)
+        let term_rows = ws.rows.to_u64()
+
+        let (all_cells, total_lines, max_col, logo_end_col) = parse_cells(output, cfg.pal.default_fg)
+        if total_lines == 0 || total_lines >= term_rows {
+            let _ = write_out_best_effort(output)
+            return 0
+        }
+
+        let cells: Vec<Cell> = if cfg.logo_only {
+            let cutoff = if logo_end_col > 0 { logo_end_col } else { max_col / 2 }
+            let filtered: Vec<Cell> = Vec.with_capacity(all_cells.len())
+            for idx in 0..all_cells.len() {
+                if all_cells[idx].col.to_u64() < cutoff {
+                    filtered.push(all_cells[idx])
+                }
+            }
+            filtered
+        } else {
+            all_cells
+        }
+        let sweep_max_col = if cfg.logo_only {
+            let m: u64 = 0
+            for idx in 0..cells.len() {
+                let c = cells[idx].col.to_u64()
+                if c > m { m = c }
+            }
+            m
+        } else {
+            max_col
+        }
+
+        let n = cells.len()
+        let base_states: Vec<CellState> = Vec.with_capacity(n)
+        let prev_states: Vec<CellState> = Vec.with_capacity(n)
+        let next_states: Vec<CellState> = Vec.with_capacity(n)
+        let sparkles: Vec<bool> = Vec.with_capacity(n)
+        for idx in 0..n {
+            let st = cells[idx].base
+            base_states.push(st)
+            prev_states.push(st)
+            next_states.push(st)
+            sparkles.push(false)
+        }
+
+        let out_buf = std.bytes.Bytes.with_capacity(4096)
+        let rng_state = std.sys.Clock.now()
+
+        let poller = std.sys.Poll.open() catch {
+            std.sys.IoError { .. } => {
+                let _ = write_out_best_effort(output)
+                return 1
+            }
+        }
+        let events: Vec<std.sys.PollEvent> = Vec.with_capacity(4)
+
+        let _ = write_out_best_effort("\x1b[?25l")
+        if multi_loop {
+            if cfg.loop_mode {
+                let _ = write_out_best_effort("\x1b[2J\x1b[H")
+            }
+            let _ = write_out_best_effort(output)
+            let in_fd = std.os.from_raw(0)
+            let saved_mode = std.sys.Tty.raw_mode(in_fd) catch {
+                std.sys.IoError { .. } => {
+                    let _ = std.os.into_raw(move in_fd)
+                    let _ = write_out_best_effort("\x1b[0m\x1b[?25h")
+                    let _ = try std.sys.Poll.close(mut poller)
+                    return 0
+                }
+            }
+            let _ = try std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))
+
+            let stopped = if delay_ms > 0 { wait_key_ms(mut poller, mut events, delay_ms) } else { false }
+            let done_passes: u64 = 0
+            while !stopped {
+                let pass_rev = if cfg.bounce && (done_passes % 2 == 1) { !cfg.reverse } else { cfg.reverse }
+                stopped = run_sweep(
+                    output, cells, base_states, mut prev_states, mut next_states, mut sparkles,
+                    mut out_buf, total_lines, sweep_max_col, cfg, pass_rev, steps, frame_ns,
+                    mut rng_state, true, mut poller, mut events,
+                )
+                done_passes += 1
+                if stopped {
+                    break
+                }
+                if !cfg.loop_mode && done_passes >= cfg.loops {
+                    break
+                }
+                if rest_ms > 0 {
+                    stopped = wait_key_ms(mut poller, mut events, rest_ms)
+                }
+            }
+
+            let _ = try std.sys.Poll.deregister(mut poller, 0)
+            let _ = try std.sys.Tty.restore(in_fd, saved_mode)
+            let _ = std.os.into_raw(move in_fd)
+        } else {
+            let _ = write_out_best_effort(output)
+            if delay_ms > 0 {
+                std.sys.Clock.sleep(std.time.millis(delay_ms.to_i64()))
+            }
+            let _ = run_sweep(
+                output, cells, base_states, mut prev_states, mut next_states, mut sparkles,
+                mut out_buf, total_lines, sweep_max_col, cfg, cfg.reverse, steps, frame_ns,
+                mut rng_state, false, mut poller, mut events,
+            )
+        }
+
+        let _ = try std.sys.Poll.close(mut poller)
+        let _ = write_out_best_effort("\x1b[0m\x1b[?25h")
+        0
+    }
+}
+
+test "parse_hex_colors" {
+    let fb = rgb(1, 2, 3)
+    assert parse_hex("#cba6f7", fb) == rgb(0xCB, 0xA6, 0xF7)
+    assert parse_hex("fab387", fb) == rgb(0xFA, 0xB3, 0x87)
+    assert parse_hex("bad", fb) == fb
+}
+
+test "parse_cells_ansi" {
+    let def = rgb(200, 200, 200)
+    let sample = "\x1b[1;38;2;203;166;247mA\x1b[10GB\n\x1b[32mC\n"
+    let (cells, rows, max_col, logo_end) = parse_cells(sample, def)
+    assert rows == 2
+    assert max_col == 10
+    assert logo_end == 10
+    assert cells.len() == 3
+    assert cells[0].col == 1
+    assert cells[0].base.bold == true
+    assert cells[0].base.rgb == rgb(203, 166, 247)
+    assert cells[1].col == 10
+    assert cells[2].row == 1
+    assert cells[2].base.rgb == rgb(0xA6, 0xE3, 0xA1)
+}
+
+test "extract_version_str" {
+    assert extract_version("fish, version 4.9.3\n") == "4.9.3"
+    assert extract_version("zsh 5.9 (x86_64)") == "5.9"
+    assert extract_version("no version") == ""
+}
+
+test "json_and_numbers" {
+    let cfg = "{\"preset\": \"nord\", \"speed\": 1.25, \"fps\": 25, \"slant\": -2, \"loop\": true, \"colors\": {\"core\": \"#ffffff\"}}"
+    assert json_str_field(cfg, "preset") == .Some("nord")
+    assert json_u64_field(cfg, "fps") == .Some(25)
+    assert json_i64_field(cfg, "slant") == .Some(-2)
+    assert json_bool_field(cfg, "loop") == .Some(true)
+    if json_f64_field(cfg, "speed") is .Some(s) {
+        assert s > 1.24 && s < 1.26
+    } else {
+        assert false
+    }
+    if json_raw_field(cfg, "colors") is .Some(c) {
+        assert json_str_field(c, "core") == .Some("#ffffff")
+    } else {
+        assert false
+    }
+}
+
+test "foil_state_rest_and_peak" {
+    let pal = preset_palette("mocha")
+    let base = CellState { rgb: rgb(100, 100, 120), bold: false }
+    let far = foil_state(base, 25.0, 14.0, false, pal, 1.0, 1.0, true)
+    assert far == base
+    let peak = foil_state(base, 0.0, -11.0, false, pal, 1.0, 1.0, true)
+    assert peak.bold == true
+    let no_trail = foil_state(base, 25.0, 0.0, false, pal, 1.0, 1.0, false)
+    assert no_trail == base
+    let dim = foil_state(base, 0.0, -11.0, false, pal, 1.0, 0.3, false)
+    assert dim.bold == false
+}

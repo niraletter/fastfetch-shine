@@ -1,0 +1,163 @@
+// Catppuccin Mocha / Noctalia layout for fastfetch-shine
+// Edit ~/.config/fastfetch/logo.txt to change the banner art & tagline.
+{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/master/doc/json_schema.json",
+  "logo": {
+    "type": "file",
+    "source": "~/.config/fastfetch/logo.txt",
+    "color": {
+      "1": "38;2;203;166;247",
+      "2": "38;2;250;179;135",
+      "3": "38;2;88;91;112",
+      "4": "38;2;205;214;244"
+    },
+    "padding": {
+      "top": 7,
+      "left": 2,
+      "right": 4
+    }
+  },
+  "display": {
+    "separator": "  ",
+    "color": {
+      "keys": "38;2;203;166;247",
+      "title": "38;2;250;179;135",
+      "output": "38;2;205;214;244"
+    },
+    "key": {
+      "width": 13
+    },
+    "size": {
+      "ndigits": 1
+    },
+    "bar": {
+      "char": {
+        "elapsed": "━",
+        "total": "─"
+      },
+      "width": 10,
+      "border": {
+        "left": "",
+        "right": ""
+      },
+      "color": {
+        "elapsed": "38;2;203;166;247",
+        "total": "38;2;88;91;112"
+      }
+    },
+    "percent": {
+      "type": [
+        "num",
+        "bar"
+      ],
+      "ndigits": 0
+    }
+  },
+  "modules": [
+    "break",
+    {
+      "type": "title",
+      "key": " ",
+      "format": "{user-name-colored}{at-symbol-colored}{host-name-colored}",
+      "color": {
+        "user": "38;2;203;166;247",
+        "at": "38;2;108;112;134",
+        "host": "38;2;250;179;135"
+      }
+    },
+    {
+      "type": "separator",
+      "string": "─",
+      "times": 46,
+      "outputColor": "38;2;88;91;112"
+    },
+    {
+      "type": "custom",
+      "format": "{#38;2;250;179;135}01  /  SYSTEM{#}"
+    },
+    {
+      "type": "os",
+      "key": "  System",
+      "format": "{name} {version-id} · {arch}"
+    },
+    {
+      "type": "host",
+      "key": "󰌢  Machine"
+    },
+    {
+      "type": "kernel",
+      "key": "  Kernel",
+      "format": "{release}"
+    },
+    {
+      "type": "packages",
+      "key": "󰏖  Packages"
+    },
+    {
+      "type": "uptime",
+      "key": "󰥔  Uptime"
+    },
+    "break",
+    {
+      "type": "custom",
+      "format": "{#38;2;250;179;135}02  /  SESSION{#}"
+    },
+    {
+      "type": "wm",
+      "key": "  Desktop",
+      "format": "{pretty-name} · {protocol-name}"
+    },
+    {
+      "type": "terminal",
+      "key": "  Terminal",
+      "format": "{pretty-name}{?version} {version}{?}"
+    },
+    {
+      "type": "shell",
+      "key": "  Shell"
+    },
+    {
+      "type": "display",
+      "key": "󰍹  Display",
+      "format": "{width} × {height}{?refresh-rate} @ {refresh-rate} Hz{?}"
+    },
+    "break",
+    {
+      "type": "custom",
+      "format": "{#38;2;250;179;135}03  /  HARDWARE{#}"
+    },
+    {
+      "type": "cpu",
+      "key": "  CPU",
+      "format": "{name}"
+    },
+    {
+      "type": "gpu",
+      "key": "󰢮  GPU",
+      "format": "{name}",
+      "detectionMethod": "pci"
+    },
+    {
+      "type": "memory",
+      "key": "  Memory",
+      "format": "{percentage-bar}  {used} / {total}"
+    },
+    {
+      "type": "disk",
+      "key": "  Disk",
+      "format": "{size-percentage-bar}  {size-used} / {size-total}",
+      "folders": "/"
+    },
+    {
+      "type": "battery",
+      "key": "  Battery",
+      "format": "{capacity-bar}  {capacity} · {status}"
+    },
+    "break",
+    {
+      "type": "custom",
+      "format": "{#38;2;203;166;247}●  {#38;2;250;179;135}●  {#38;2;148;226;213}●  {#38;2;187;138;244}●  {#38;2;243;139;168}●  {#38;2;88;91;112}●{#}"
+    },
+    "break"
+  ]
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "fastfetch_shine"
+    version: "0.1.0"
+    entry: "fastfetch_shine.main"
+}

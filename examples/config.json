@@ -1,0 +1,21 @@
+{
+  "preset": "noctalia",
+  "speed": 1.0,
+  "sweep_seconds": 3.5,
+  "fps": 33,
+  "delay_seconds": 0.25,
+  "rest_seconds": 3.2,
+  "slant": 2,
+  "width": 1.0,
+  "intensity": 1.0,
+  "reverse": false,
+  "bounce": false,
+  "logo_only": false,
+  "trail": true,
+  "sparkles": 65,
+  "loop": false,
+  "loops": 0,
+  "logo_file": "",
+  "fastfetch_config": "",
+  "colors": {}
+}
