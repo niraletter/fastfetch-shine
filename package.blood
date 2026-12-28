@@ -2,4 +2,5 @@ Package {
     name: "fastfetch_shine"
     version: "0.1.0"
     entry: "fastfetch_shine.main"
+    ffi: .Some { value: Ffi { symbols: ["_kbhit", "_getch"] } }
 }

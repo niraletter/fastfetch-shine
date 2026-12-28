@@ -3,6 +3,7 @@ __pycache__/
 *.bak
 .DS_Store
 /fastfetch-shine
+/fastfetch-shine.exe
 /target/
 /build/
 .blood/

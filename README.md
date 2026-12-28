@@ -32,11 +32,13 @@ A foil shine animation wrapper for [fastfetch](https://github.com/fastfetch-cli/
 ## Requirements
 
 - `fastfetch`
-- A truecolor terminal (`foot`, `kitty`, `alacritty`, `ghostty`, `wezterm`, etc.)
+- A truecolor terminal (Windows Terminal, `foot`, `kitty`, `alacritty`, `ghostty`, `wezterm`, etc.)
 - Optional: a Nerd Font if you use `examples/fastfetch.jsonc`
 - To build from source: Blood (`v0.0.25+`), `clang` 16+, and `lld` (Linux `x86_64` and `aarch64` users can use the prebuilt static binaries from Releases)
 
 ## Install
+
+### Linux
 
 ```bash
 git clone https://github.com/niraletter/fastfetch-shine.git
@@ -56,6 +58,33 @@ Clone https://github.com/niraletter/fastfetch-shine.git into a temporary directo
 ```
 
 </details>
+
+### Windows x64
+
+Install Fastfetch with `winget install --id Fastfetch-cli.Fastfetch --exact` and
+open a new PowerShell window so `fastfetch.exe` is on your `PATH`.
+
+Download the [Windows x64 preview executable](https://github.com/AsimBasnet11/fastfetch-shine/releases/download/windows-x64-preview/fastfetch-shine.exe) from the contributor fork. The [preview release](https://github.com/AsimBasnet11/fastfetch-shine/releases/tag/windows-x64-preview) includes its SHA-256 checksum.
+
+From the folder containing the executable:
+
+```powershell
+.\fastfetch-shine.exe --init-config
+.\fastfetch-shine.exe
+```
+
+To build from source instead, follow
+[Blood's Windows setup](https://github.com/anomalyco/blood/blob/v0.0.25/docs/windows-bootstrap.md)
+for Blood, LLVM, and the Windows SDK. Then run this from the repository root:
+
+```powershell
+blood build --target windows-x64 --release --opt z -o fastfetch-shine.exe
+```
+
+On Windows, the Shine config is at `$HOME/.config/fastfetch-shine/config.json`.
+Run in Windows Terminal for the animation. When stdout is redirected, Shine
+passes through Fastfetch's output without escape sequences from the animation.
+Press a key or Ctrl+C to exit `--loop`.
 
 ## Usage
 
