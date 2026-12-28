@@ -61,15 +61,24 @@ Clone https://github.com/niraletter/fastfetch-shine.git into a temporary directo
 
 ### Windows x64
 
-Install Fastfetch and put `fastfetch.exe` on your `PATH`. To build Shine, follow
-[Blood's Windows setup](https://github.com/anomalyco/blood/blob/v0.0.25/docs/windows-bootstrap.md)
-for Blood, LLVM, and the Windows SDK. From the repository root:
+Install Fastfetch with `winget install --id Fastfetch-cli.Fastfetch --exact` and
+open a new PowerShell window so `fastfetch.exe` is on your `PATH`.
+
+Download the [Windows x64 preview executable](https://github.com/AsimBasnet11/fastfetch-shine/releases/download/windows-x64-preview/fastfetch-shine.exe) from the contributor fork. The [preview release](https://github.com/AsimBasnet11/fastfetch-shine/releases/tag/windows-x64-preview) includes its SHA-256 checksum.
+
+From the folder containing the executable:
 
 ```powershell
-winget install --id Fastfetch-cli.Fastfetch --exact
-blood build --target windows-x64 --release --opt z -o fastfetch-shine.exe
 .\fastfetch-shine.exe --init-config
 .\fastfetch-shine.exe
+```
+
+To build from source instead, follow
+[Blood's Windows setup](https://github.com/anomalyco/blood/blob/v0.0.25/docs/windows-bootstrap.md)
+for Blood, LLVM, and the Windows SDK. Then run this from the repository root:
+
+```powershell
+blood build --target windows-x64 --release --opt z -o fastfetch-shine.exe
 ```
 
 On Windows, the Shine config is at `$HOME/.config/fastfetch-shine/config.json`.
