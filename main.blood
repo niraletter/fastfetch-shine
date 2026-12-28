@@ -812,7 +812,40 @@ fn xorshift64(mut s: u64) -> u64 {
     x
 }
 
-fn wait_key_ms(mut poller: std.sys.Poller, mut events: Vec<std.sys.PollEvent>, timeout_ms: u64) -> bool needs { std.sys.Poll } {
+extern service ConsoleKeys {
+    fn key_pending() -> i32 = "_kbhit"
+    fn read_key() -> i32 = "_getch"
+}
+
+priv fn wait_windows_key_ms(timeout_ms: u64) -> bool needs { ConsoleKeys, std.sys.Clock, std.sys.Stdio } {
+    if !std.sys.Stdio.is_tty(0) {
+        std.sys.Clock.sleep(std.time.millis(timeout_ms.to_i64()))
+        return false
+    }
+
+    let elapsed: u64 = 0
+    while true {
+        if ConsoleKeys.key_pending() != 0 {
+            let key = ConsoleKeys.read_key()
+            if key == 0 || key == 224 {
+                let _ = ConsoleKeys.read_key()
+            }
+            return true
+        }
+        if elapsed == timeout_ms {
+            return false
+        }
+        let interval = std.num.min(timeout_ms - elapsed, 16u64)
+        std.sys.Clock.sleep(std.time.millis(interval.to_i64()))
+        elapsed += interval
+    }
+    false
+}
+
+fn wait_key_ms(mut poller: std.sys.Poller, mut events: Vec<std.sys.PollEvent>, timeout_ms: u64) -> bool needs { std.sys.Poll, std.sys.Clock, std.sys.Stdio, ConsoleKeys } {
+    if (std.os.target() is .Windows) {
+        return wait_windows_key_ms(timeout_ms)
+    }
     events.clear()
     let ns = timeout_ms * 1000000
     let count = std.sys.Poll.wait(mut poller, mut events, .Some(ns)) catch {
@@ -834,6 +867,9 @@ fn find_fastfetch(configured: str) -> str needs { std.sys.Fs, std.sys.Env } {
     }
     if std.sys.Env.var_non_empty("FASTFETCH_BIN") is .Some(env_bin) {
         return env_bin
+    }
+    if (std.os.target() is .Windows) {
+        return "fastfetch.exe"
     }
     if (std.sys.Fs.exists("/usr/bin/fastfetch") catch { std.sys.IoError { .. } => false }) {
         return "/usr/bin/fastfetch"
@@ -1019,7 +1055,7 @@ fn run_sweep(
     check_key: bool,
     mut poller: std.sys.Poller,
     mut events: Vec<std.sys.PollEvent>,
-) -> bool needs { std.sys.Stdio, std.sys.Clock, std.sys.Poll } {
+) -> bool needs { std.sys.Stdio, std.sys.Clock, std.sys.Poll, ConsoleKeys } {
     let n = cells.len()
     for i in 0..n {
         sparkles[i] = false
@@ -1099,12 +1135,14 @@ pub fn main() -> u8 {
         std.sys.Clock.Live,
         std.sys.SystemProcess,
         std.sys.Poll.Live,
+        ConsoleKeys,
         std.sys.SystemEnv,
         std.sys.SystemStdio,
         std.sys.Tty.Live,
+        std.os.Libc,
     } {
         let args = std.os.args()
-        let home = std.sys.Env.var_non_empty("HOME") ?? ""
+        let home = std.sys.home_dir() ?? ""
         let config_path = expand_home("~/.config/fastfetch-shine/config.json", home)
         let do_help = false
         let do_init = false
@@ -1132,7 +1170,7 @@ pub fn main() -> u8 {
         }
 
         if do_list_presets {
-            let tbl = format_presets_table(home, std.sys.Stdio.is_tty(1))
+            let tbl = format_presets_table(home, std.sys.Stdio.is_tty(1) && std.sys.enable_vt_out())
             let _ = write_out_best_effort(tbl.view_of())
             return 0
         }
@@ -1282,7 +1320,20 @@ pub fn main() -> u8 {
 
         let ff_bin = find_fastfetch(cfg.fastfetch_bin)
         let cmd = std.sys.command(ff_bin)
-        let is_tty = std.sys.Stdio.is_tty(1)
+        if (std.os.target() is .Windows) {
+            // Fastfetch should report our parent shell, not this wrapper.
+            let inherited = std.sys.Env.vars()
+            let child_env: Vec<str> = Vec.with_capacity(inherited.len() + 1)
+            for i in 0..inherited.len() {
+                let (name, value) = inherited[i]
+                if !name.starts_with("=") && name != "FFTS_IGNORE_PARENT" {
+                    child_env.push("$name=$value")
+                }
+            }
+            child_env.push("FFTS_IGNORE_PARENT=1")
+            cmd.env = .Some(move child_env)
+        }
+        let is_tty = std.sys.Stdio.is_tty(1) && std.sys.enable_vt_out()
         let skip = is_skip_flag(ff_args)
 
         if is_tty && !skip {
@@ -1307,16 +1358,25 @@ pub fn main() -> u8 {
                 return 1
             }
         }
-        let raw_output = res.stdout
-        if !is_tty || skip || raw_output.is_empty() {
-            let _ = write_out_best_effort(raw_output)
-            return match res.status {
-                .Code { code } => code
-                _ => 1
-            }
+        if !res.stderr.is_empty() {
+            let _ = try std.sys.Stdio.write_err_bytes(res.stderr)
         }
-        let real_shell = detect_real_shell()
-        let output = fix_shell_row(move raw_output, real_shell)
+        let status = match res.status {
+            .Code { code } => code
+            _ => 1
+        }
+        let raw_output = res.stdout
+        if !is_tty || skip || status != 0 || raw_output.is_empty() {
+            let _ = write_out_best_effort(raw_output)
+            return status
+        }
+
+        let output = if (std.os.target() is .Windows) {
+            move raw_output
+        } else {
+            let real_shell = detect_real_shell()
+            fix_shell_row(move raw_output, real_shell)
+        }
 
         let out_fd = std.os.from_raw(1)
         let ws = std.sys.Tty.winsize(out_fd) catch {
@@ -1326,7 +1386,7 @@ pub fn main() -> u8 {
         let term_rows = ws.rows.to_u64()
 
         let (all_cells, total_lines, max_col, logo_end_col) = parse_cells(output, cfg.pal.default_fg)
-        if total_lines == 0 || total_lines >= term_rows {
+        if total_lines == 0 || total_lines >= term_rows || ((std.os.target() is .Windows) && max_col >= ws.cols.to_u64()) {
             let _ = write_out_best_effort(output)
             return 0
         }
@@ -1378,22 +1438,31 @@ pub fn main() -> u8 {
         }
         let events: Vec<std.sys.PollEvent> = Vec.with_capacity(4)
 
-        let _ = write_out_best_effort("\x1b[?25l")
+        // Keep the cursor visible and Ctrl-C enabled on Windows.
+        if !(std.os.target() is .Windows) {
+            let _ = write_out_best_effort("\x1b[?25l")
+        }
         if multi_loop {
-            if cfg.loop_mode {
+            if cfg.loop_mode && !(std.os.target() is .Windows) {
                 let _ = write_out_best_effort("\x1b[2J\x1b[H")
             }
             let _ = write_out_best_effort(output)
-            let in_fd = std.os.from_raw(0)
-            let saved_mode = std.sys.Tty.raw_mode(in_fd) catch {
-                std.sys.IoError { .. } => {
-                    let _ = std.os.into_raw(move in_fd)
-                    let _ = write_out_best_effort("\x1b[0m\x1b[?25h")
-                    let _ = try std.sys.Poll.close(mut poller)
-                    return 0
+            let saved_mode: Option<std.sys.TtyMode> = if (std.os.target() is .Windows) {
+                .None
+            } else {
+                let in_fd = std.os.from_raw(0)
+                let mode = std.sys.Tty.raw_mode(in_fd) catch {
+                    std.sys.IoError { .. } => {
+                        let _ = std.os.into_raw(move in_fd)
+                        let _ = write_out_best_effort("\x1b[0m\x1b[?25h")
+                        let _ = try std.sys.Poll.close(mut poller)
+                        return 0
+                    }
                 }
+                let _ = std.os.into_raw(move in_fd)
+                let _ = try std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))
+                .Some(mode)
             }
-            let _ = try std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))
 
             let stopped = if delay_ms > 0 { wait_key_ms(mut poller, mut events, delay_ms) } else { false }
             let done_passes: u64 = 0
@@ -1416,9 +1485,12 @@ pub fn main() -> u8 {
                 }
             }
 
-            let _ = try std.sys.Poll.deregister(mut poller, 0)
-            let _ = try std.sys.Tty.restore(in_fd, saved_mode)
-            let _ = std.os.into_raw(move in_fd)
+            if saved_mode is .Some(mode) {
+                let _ = try std.sys.Poll.deregister(mut poller, 0)
+                let in_fd = std.os.from_raw(0)
+                let _ = try std.sys.Tty.restore(in_fd, mode)
+                let _ = std.os.into_raw(move in_fd)
+            }
         } else {
             let _ = write_out_best_effort(output)
             if delay_ms > 0 {
@@ -1432,7 +1504,7 @@ pub fn main() -> u8 {
         }
 
         let _ = try std.sys.Poll.close(mut poller)
-        let _ = write_out_best_effort("\x1b[0m\x1b[?25h")
+        let _ = write_out_best_effort(if (std.os.target() is .Windows) { "\x1b[0m" } else { "\x1b[0m\x1b[?25h" })
         0
     }
 }
