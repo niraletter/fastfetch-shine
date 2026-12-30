@@ -1,5 +1,7 @@
 # Fastfetch Shine
 
+[![BloodPkg](https://bloodpkg.org/badge/niraletter/fastfetch-shine.svg)](https://bloodpkg.org/pkg/niraletter/fastfetch-shine/)
+
 A foil shine animation wrapper for [fastfetch](https://github.com/fastfetch-cli/fastfetch), written in [Blood](https://github.com/anomalyco/blood). It sweeps a diagonal light beam across your fastfetch output (logo, text, icons, bars) and settles back to your normal colors.
 
 ## Preview
